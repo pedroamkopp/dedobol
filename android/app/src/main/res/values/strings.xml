@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Dedobol</string>
+    <string name="title_activity_main">Dedobol</string>
+    <string name="package_name">com.pedroamkopp.dedobol</string>
+    <string name="custom_url_scheme">com.pedroamkopp.dedobol</string>
+</resources>

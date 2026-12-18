@@ -52,11 +52,39 @@ O jogo pode ser instalado como app pelo navegador Android (menu **Instalar app**
 
 Em desenvolvimento, `http://localhost:3000` é considerado seguro pelo navegador. Para instalar em outros dispositivos, publique por HTTPS. Esta base PWA pode ser empacotada futuramente com Capacitor para gerar um APK; este repositório ainda não inclui projeto Android nem APK.
 
+## APK Android (Capacitor)
+
+O projeto inclui um projeto Android gerado com Capacitor. Estão disponíveis `dedobol-debug.apk` e `dedobol-release.apk` (ambos ignorados pelo Git; o release é assinado com a keystore em `/home/pedro/dedobol-release.jks`).
+
+Para gerar novamente:
+
+```bash
+npm install
+npx cap sync android
+cd android
+# JAVA_HOME deve apontar para um JDK 21
+./gradlew assembleDebug
+# ou, para release assinado:
+./gradlew assembleRelease
+```
+
+Os APKs ficam em `android/app/build/outputs/apk/debug/app-debug.apk` e `android/app/build/outputs/apk/release/app-release.apk`.
+
+Na aba **MULTIPLAYER** há três formas de conexão:
+
+- **Servidor:** use um IP/domínio e porta do servidor Dedobol (por exemplo `http://100.x.x.x:3000`). O endereço fica salvo no aparelho. Para LAN com HTTP, o APK já permite tráfego cleartext; para publicação, use HTTPS.
+- **Perto (BT/Wi‑Fi):** disponível no APK. Usa o Google Nearby Connections (Bluetooth/Wi‑Fi Direct) e não precisa de servidor. Um aparelho cria a sala e o outro entra; o plugin solicita as permissões de Bluetooth/Wi‑Fi no primeiro uso.
+- **Manual (net):** disponível no APK e no navegador. O master gera um texto de convite, envia pelo WhatsApp; o slave cola o convite, gera a resposta e devolve; o master cola a resposta. Depois o jogo usa WebRTC DataChannel direto, sem servidor. Em NAT restritivo pode ser necessário um servidor TURN.
+
+O app é travado em landscape e os assets são embarcados, então solo/prática funcionam sem servidor.
+
 ## Tecnologias
 
 - **p5.js** — campo em perspectiva, peças elevadas, gols, sombras e brilhos
 - **Matter.js** — física rígida 2D (colisões bola/pinos/paredes/gol)
-- **Socket.IO** — sinalização WebRTC e fallback de mensagens curtas
+- **Socket.IO** — sinalização WebRTC e fallback de mensagens curtas no modo servidor
+- **WebRTC DataChannel** — jogo direto entre aparelhos nos modos manual e servidor
+- **Google Nearby Connections** — transporte local por Bluetooth/Wi‑Fi no APK
 - **WebRTC DataChannel** — sincronização master/slave em tempo real
 
 O master é a autoridade da física e envia o estado da moeda ao slave a cada 2 frames; o slave interpola e envia seus petelecos de volta.

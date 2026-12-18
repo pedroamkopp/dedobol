@@ -27,6 +27,7 @@
   const GOAL_WIDTH = H * 0.2;
   const STEP = 1000 / 60;
   const DEFAULT_FORMATION = '2-3-4';
+  const SERVER_URL_KEY = 'dedobol.serverUrl';
   const FORMATIONS = {
     '2-3-4': [2, 3, 4],
     '2-4-3': [2, 4, 3],
@@ -65,7 +66,14 @@
     room: null,
     peer: null,
     channel: null,
-    socket: io(),
+    socket: null,
+    socketUrl: null,
+    transport: 'socket',       // socket | nearby | manual
+    nearbyReady: false,
+    nearbyWired: false,
+    nearbyListeners: [],
+    pendingOut: [],
+    manualReady: false,
     connected: false,
     running: false,
     over: false,
@@ -1346,13 +1354,215 @@
   }
 
   // ---------------------------------------------------------------- networking
+  let activeSignal = null;
+
+  const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  function makeRoomCode() {
+    let code = '';
+    for (let i = 0; i < 5; i++) code += ROOM_CHARS[Math.floor(Math.random() * ROOM_CHARS.length)];
+    return code;
+  }
+
+  function selectedConnectionMode() {
+    return $('input[name="connectionMode"]:checked')?.value || 'server';
+  }
+
+  function updateConnectionModeUI() {
+    const mode = selectedConnectionMode();
+    $('#serverRow')?.classList.toggle('hidden', mode !== 'server');
+    $('#manualBox')?.classList.toggle('hidden', mode !== 'manual');
+    $$('.nearby-only').forEach((el) => el.classList.toggle('hidden', !isCapacitor()));
+    if ($('#linkLabel')) {
+      $('#linkLabel').textContent = mode === 'server'
+        ? 'Link para compartilhar (IP, porta e código):'
+        : mode === 'manual' ? 'Sala manual (use os textos abaixo):' : 'Sala por proximidade:';
+    }
+    if ($('#btnJoin')) $('#btnJoin').textContent = mode === 'manual' ? 'Preparar entrada' : 'Entrar';
+  }
+
+  function showManualRole(role) {
+    $('#manualMasterBox')?.classList.toggle('hidden', role !== 'master');
+    $('#manualSlaveBox')?.classList.toggle('hidden', role !== 'slave');
+  }
+
+  function encodeHandshake(obj) {
+    const bytes = new TextEncoder().encode(JSON.stringify(obj));
+    let binary = '';
+    bytes.forEach((b) => { binary += String.fromCharCode(b); });
+    return `DEDOBOL1.${btoa(binary)}`;
+  }
+
+  function decodeHandshake(text) {
+    const raw = String(text || '').trim();
+    if (!raw.startsWith('DEDOBOL1.')) throw new Error('Convite inválido. Copie o texto completo.');
+    const binary = atob(raw.slice('DEDOBOL1.'.length));
+    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    const obj = JSON.parse(new TextDecoder().decode(bytes));
+    if (!obj?.sdp?.sdp) throw new Error('Convite incompleto. Peça um novo convite.');
+    return obj;
+  }
+
+  function waitForIceGatheringComplete(pc, timeoutMs = 8000) {
+    if (pc.iceGatheringState === 'complete') return Promise.resolve();
+    return new Promise((resolve) => {
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        pc.removeEventListener('icegatheringstatechange', onChange);
+        clearTimeout(timer);
+        resolve();
+      };
+      const onChange = () => { if (pc.iceGatheringState === 'complete') finish(); };
+      const timer = setTimeout(finish, timeoutMs);
+      pc.addEventListener('icegatheringstatechange', onChange);
+      onChange();
+    });
+  }
+
+  function nearbyPlugin() {
+    return window.Capacitor?.Plugins?.Nearby || null;
+  }
+
+  function nearbySend(packet) {
+    const plugin = nearbyPlugin();
+    if (!plugin || !state.nearbyReady) return;
+    plugin.send({ message: JSON.stringify(packet) }).catch((error) => {
+      console.warn('Nearby send:', error);
+    });
+  }
+
+  function wireNearbyEvents(plugin) {
+    if (state.nearbyWired) return;
+    state.nearbyWired = true;
+    const listen = (event, handler) => {
+      Promise.resolve(plugin.addListener(event, handler))
+        .then((handle) => state.nearbyListeners.push(handle))
+        .catch((error) => console.warn(`Nearby ${event}:`, error));
+    };
+    listen('peerConnected', () => {
+      state.nearbyReady = true;
+      setHint('Adversário encontrado. Conectando…');
+      if (state.role === 'master') createAndSendOffer();
+      flushPending();
+    });
+    listen('message', ({ message }) => {
+      let packet;
+      try { packet = JSON.parse(message); } catch { return; }
+      if (packet.channel === 'signal') activeSignal?.receive(packet.data, 'nearby');
+      else if (packet.channel === 'game' && packet.msg) onMessage(JSON.stringify(packet.msg));
+    });
+    listen('error', ({ message }) => {
+      setHint(message || 'Erro na conexão por proximidade.');
+      $('#status').textContent = message || 'Erro na conexão por proximidade.';
+    });
+  }
+
+  async function nearbyStart(host) {
+    const plugin = nearbyPlugin();
+    if (!plugin) throw new Error('Conexão por proximidade disponível apenas no APK.');
+    wireNearbyEvents(plugin);
+    state.nearbyReady = false;
+    await plugin.start({ host, name: `Dedobol-${uid()}` });
+  }
+
+  async function nearbyStop() {
+    const plugin = nearbyPlugin();
+    const handles = state.nearbyListeners.splice(0);
+    state.nearbyWired = false;
+    state.nearbyReady = false;
+    if (!plugin) return;
+    try { await plugin.stop(); } catch (error) { console.warn('Nearby stop:', error); }
+    for (const handle of handles) {
+      try { await handle?.remove?.(); } catch {}
+    }
+  }
+
+  function makeSignalBridge(mode, pc, role, to) {
+    const listeners = [];
+    const bridge = {
+      mode, pc, role, to,
+      send(data, dest = to) {
+        if (mode === 'socket' && state.socket) {
+          state.socket.emit('signal', { to: dest, data });
+        } else if (mode === 'nearby') {
+          nearbySend({ channel: 'signal', data });
+        }
+        // No modo manual o offer/answer é copiado pela interface.
+      },
+      on(handler) { listeners.push(handler); },
+      receive(data, from) { listeners.slice().forEach((handler) => handler({ from, data })); }
+    };
+    return bridge;
+  }
+
+  async function applySignal(data, from) {
+    const bridge = activeSignal;
+    if (!bridge) return;
+    const { pc, role } = bridge;
+    try {
+      if (data.kind === 'offer' && role === 'slave') {
+        await pc.setRemoteDescription(data.sdp);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        bridge.send({ kind: 'answer', role, sdp: pc.localDescription || answer }, from);
+      } else if (data.kind === 'answer' && role === 'master') {
+        await pc.setRemoteDescription(data.sdp);
+      } else if (data.kind === 'candidate') {
+        await pc.addIceCandidate(data.candidate).catch(() => {});
+      }
+    } catch (error) { console.warn('WebRTC signaling:', error); }
+  }
+
+  async function createAndSendOffer(bridge = activeSignal) {
+    if (!bridge || bridge.role !== 'master' || state.offerSent || bridge.pc.signalingState !== 'stable') return;
+    state.offerSent = true;
+    try {
+      const offer = await bridge.pc.createOffer();
+      await bridge.pc.setLocalDescription(offer);
+      if (bridge.mode === 'manual') {
+        await waitForIceGatheringComplete(bridge.pc);
+        const handshake = encodeHandshake({
+          kind: 'offer', role: 'master', room: state.room, sdp: bridge.pc.localDescription
+        });
+        state.manualReady = true;
+        const out = $('#inviteOut');
+        if (out) out.value = handshake;
+        $('#status').textContent = 'Convite pronto. Envie o texto ao adversário e cole a resposta dele.';
+        setHint('Convite pronto no menu. Envie ao adversário pelo WhatsApp.');
+      } else {
+        bridge.send({ kind: 'offer', role: 'master', sdp: bridge.pc.localDescription || offer });
+      }
+    } catch (error) {
+      console.warn('WebRTC offer:', error);
+      state.offerSent = false;
+      $('#status').textContent = 'Não foi possível criar a oferta de conexão.';
+    }
+  }
+
   function send(msg) {
     if (state.channel && state.channel.readyState === 'open') {
       state.channel.send(JSON.stringify(msg));
-    } else if (state.mode === 'online') {
+      return;
+    }
+    if (state.mode !== 'online') return;
+    if (state.transport === 'socket' && state.socket?.connected) {
       // fallback via servidor enquanto o datachannel não abre (NAT restritivo)
       state.socket.emit('relay', { code: state.room, type: msg.type, payload: msg });
+      return;
     }
+    if (state.transport === 'nearby' && state.nearbyReady) {
+      nearbySend({ channel: 'game', msg });
+      return;
+    }
+    // Manual (e Nearby antes do parear): guarda até o canal abrir.
+    state.pendingOut.push(msg);
+  }
+
+  function flushPending() {
+    if (!state.pendingOut.length) return;
+    const pending = state.pendingOut.splice(0);
+    for (const msg of pending) send(msg);
   }
 
   function sendState() {
@@ -1461,8 +1671,41 @@
     Body.setAngle(coin, lerp(coin.angle, slaveTarget.a, 0.25));
   }
 
+  function isCapacitor() {
+    return !!(window.Capacitor || navigator.capacitor);
+  }
+
+  function getSavedServerUrl() {
+    try { return localStorage.getItem(SERVER_URL_KEY) || ''; } catch { return ''; }
+  }
+
+  function configuredServerUrl() {
+    if (!isCapacitor()) return location.origin;
+    const typed = $('#serverInput')?.value.trim();
+    return typed || getSavedServerUrl() || '';
+  }
+
+  function currentServerUrl() {
+    return configuredServerUrl() || location.origin;
+  }
+
+  function ensureSocket() {
+    const url = currentServerUrl();
+    if (state.socket && state.socketUrl === url) return state.socket;
+    if (state.socket) {
+      try { state.socket.removeAllListeners(); state.socket.disconnect(); } catch {}
+    }
+    state.socket = io(url, { transports: ['websocket', 'polling'] });
+    state.socketUrl = url;
+    if (isCapacitor()) {
+      try { localStorage.setItem(SERVER_URL_KEY, url); } catch {}
+    }
+    return state.socket;
+  }
+
   // Sinalização via Socket.IO + canal de dados WebRTC direto entre os dispositivos.
   async function getMultiplayerOrigin() {
+    if (isCapacitor()) return currentServerUrl().replace(/\/$/, '');
     const hostname = location.hostname.toLowerCase().replace(/^\[|\]$/g, '');
     const isLoopback = hostname === 'localhost' || hostname === '::1' || hostname.startsWith('127.');
     if (!isLoopback) return location.origin;
@@ -1481,8 +1724,42 @@
   }
 
   async function createMasterLink() {
-    const shareOrigin = await getMultiplayerOrigin();
+    const mode = selectedConnectionMode();
+    state.transport = mode === 'server' ? 'socket' : mode;
+    state.mode = 'online';
+    state.role = 'master';
     state.remoteFormation = DEFAULT_FORMATION;
+    state.manualReady = false;
+
+    if (mode === 'manual') {
+      const code = makeRoomCode();
+      state.room = code;
+      $('#linkInput').value = `Sala manual ${code}`;
+      $('#linkBox').classList.remove('hidden');
+      showManualRole('master');
+      $('#status').textContent = `Sala ${code} criada. Gerando convite…`;
+      await initDirectConnection('master', code, 'manual');
+      await createAndSendOffer();
+      return code;
+    }
+
+    if (mode === 'nearby') {
+      if (!isCapacitor()) throw new Error('Conexão por proximidade disponível apenas no APK.');
+      const code = makeRoomCode();
+      state.room = code;
+      $('#linkInput').value = `Sala por proximidade ${code}`;
+      $('#linkBox').classList.remove('hidden');
+      $('#status').textContent = `Sala ${code}. Procurando adversário por Bluetooth/Wi-Fi…`;
+      await initDirectConnection('master', code, 'nearby');
+      await nearbyStart(true);
+      return code;
+    }
+
+    if (isCapacitor() && !configuredServerUrl()) {
+      throw new Error('Informe o endereço do servidor multiplayer no menu.');
+    }
+    ensureSocket();
+    const shareOrigin = await getMultiplayerOrigin();
     const code = await new Promise((resolve, reject) => {
       state.socket.emit('create-room', { config }, (r) => {
         if (!r?.ok) {
@@ -1498,26 +1775,110 @@
     $('#linkInput').value = link.href;
     $('#linkBox').classList.remove('hidden');
     $('#status').textContent = `Sala ${code} criada. Compartilhe o link.`;
-    await initDirectConnection('master', code);
+    await initDirectConnection('master', code, 'socket');
     return code;
   }
 
+  function manualCopyTarget() {
+    if (state.transport === 'manual') {
+      return state.role === 'master' ? $('#inviteOut') : ($('#answerOut')?.value ? $('#answerOut') : $('#inviteIn'));
+    }
+    return $('#linkInput');
+  }
+
   async function copyRoomLink() {
-    const link = $('#linkInput').value;
-    if (!link) return;
+    const target = manualCopyTarget();
+    const text = target?.value?.trim();
+    if (!text) return;
     try {
-      await navigator.clipboard.writeText(link);
-      $('#status').textContent = 'Link multiplayer copiado!';
-      if (state.mode === 'online') setHint('Link multiplayer copiado!');
+      await navigator.clipboard.writeText(text);
+      $('#status').textContent = state.transport === 'manual'
+        ? 'Texto de conexão copiado! Envie ao adversário.'
+        : 'Link multiplayer copiado!';
+      if (state.mode === 'online') setHint('Código de conexão copiado!');
     } catch (error) {
-      console.warn('Não foi possível copiar o link automaticamente:', error);
-      $('#linkInput').select();
-      $('#status').textContent = 'Link selecionado. Copie-o manualmente pelo menu.';
-      if (state.mode === 'online') setHint('Não foi possível copiar. O link está disponível no menu.');
+      console.warn('Não foi possível copiar automaticamente:', error);
+      target.select?.();
+      $('#status').textContent = 'Texto selecionado. Copie-o manualmente.';
+      if (state.mode === 'online') setHint('Não foi possível copiar. O texto está disponível no menu.');
+    }
+  }
+
+  async function acceptManualInvite() {
+    try {
+      const handshake = decodeHandshake($('#inviteIn')?.value);
+      if (!activeSignal || activeSignal.role !== 'slave') throw new Error('Entre como slave antes de aceitar o convite.');
+      if (handshake.room) {
+        state.room = handshake.room;
+        updateHUD();
+      }
+      await activeSignal.pc.setRemoteDescription(handshake.sdp);
+      const answer = await activeSignal.pc.createAnswer();
+      await activeSignal.pc.setLocalDescription(answer);
+      await waitForIceGatheringComplete(activeSignal.pc);
+      const reply = encodeHandshake({
+        kind: 'answer', role: 'slave', room: state.room, sdp: activeSignal.pc.localDescription
+      });
+      state.manualReady = true;
+      if ($('#answerOut')) $('#answerOut').value = reply;
+      $('#status').textContent = 'Resposta pronta. Envie de volta ao master e aguarde a conexão.';
+      setHint('Resposta pronta. Envie ao adversário.');
+    } catch (error) {
+      console.warn('Convite manual:', error);
+      $('#status').textContent = error instanceof Error ? error.message : 'Não foi possível aceitar o convite.';
+    }
+  }
+
+  async function applyManualAnswer() {
+    try {
+      const handshake = decodeHandshake($('#answerIn')?.value);
+      if (!activeSignal || activeSignal.role !== 'master') throw new Error('Crie a sala como master antes de aplicar a resposta.');
+      await activeSignal.pc.setRemoteDescription(handshake.sdp);
+      $('#status').textContent = 'Resposta aplicada. Conectando…';
+      setHint('Conectando ao adversário…');
+    } catch (error) {
+      console.warn('Resposta manual:', error);
+      $('#status').textContent = error instanceof Error ? error.message : 'Não foi possível aplicar a resposta.';
     }
   }
 
   async function joinByCode(code) {
+    const mode = selectedConnectionMode();
+    state.transport = mode === 'server' ? 'socket' : mode;
+    state.mode = 'online';
+    state.role = 'slave';
+    state.remoteFormation = DEFAULT_FORMATION;
+    state.manualReady = false;
+
+    if (mode === 'manual') {
+      const normalized = String(code || '').trim().toUpperCase() || makeRoomCode();
+      state.room = normalized;
+      $('#linkInput').value = `Sala manual ${normalized}`;
+      $('#linkBox').classList.remove('hidden');
+      showManualRole('slave');
+      $('#status').textContent = 'Cole o convite recebido e toque em Aceitar convite.';
+      await initDirectConnection('slave', normalized, 'manual');
+      return true;
+    }
+
+    if (mode === 'nearby') {
+      if (!isCapacitor()) throw new Error('Conexão por proximidade disponível apenas no APK.');
+      const normalized = String(code || '').trim().toUpperCase() || makeRoomCode();
+      state.room = normalized;
+      $('#linkInput').value = `Sala por proximidade ${normalized}`;
+      $('#linkBox').classList.remove('hidden');
+      $('#status').textContent = `Sala ${normalized}. Procurando o master por Bluetooth/Wi-Fi…`;
+      await initDirectConnection('slave', normalized, 'nearby');
+      await nearbyStart(false);
+      return true;
+    }
+
+    if (isCapacitor() && !configuredServerUrl()) {
+      setHint('Informe o servidor multiplayer no menu.');
+      $('#status').textContent = 'Informe o endereço do servidor multiplayer.';
+      return false;
+    }
+    ensureSocket();
     const normalized = String(code || '').trim().toUpperCase();
     const result = await new Promise((res) => {
       state.socket.emit('join-room', { code: normalized }, (r) => {
@@ -1526,32 +1887,29 @@
       });
     });
     if (!result.ok) return false;
-    state.mode = 'online';
-    state.role = 'slave';
     state.room = normalized;
-    state.remoteFormation = DEFAULT_FORMATION;
-    await initDirectConnection('slave', state.room);
+    await initDirectConnection('slave', state.room, 'socket');
     return true;
   }
 
-  async function initDirectConnection(role, code) {
+  async function initDirectConnection(role, code, mode = 'socket') {
+    state.transport = mode;
     state.offerSent = false;
     state.webrtcReady = false;
     const pc = new RTCPeerConnection({
       iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }]
     });
     state.pc = pc;
+    const bridge = makeSignalBridge(mode, pc, role, code);
+    activeSignal = bridge;
     let dc;
 
     const openChannel = (channel) => {
       state.channel = channel;
       state.webrtcReady = true;
       channel.onmessage = (e) => onMessage(e.data);
-      setHint(role === 'master' ? 'Slave conectado! Vamos jogar.' : 'Conectado ao master!');
-      // configurações do master para o slave
-      if (role === 'master' && channel.readyState === 'open') {
-        channel.send(JSON.stringify({ type: 'config', config }));
-      }
+      setHint(role === 'master' ? 'Adversário conectado! Vamos jogar.' : 'Conectado ao master!');
+      flushPending();
     };
 
     if (role === 'master') {
@@ -1565,60 +1923,47 @@
     }
 
     pc.onicecandidate = (e) => {
-      if (e.candidate) {
-        state.socket.emit('signal', { to: code, data: { kind: 'candidate', role, candidate: e.candidate } });
+      if (e.candidate && mode !== 'manual') {
+        bridge.send({ kind: 'candidate', role, candidate: e.candidate });
       }
     };
 
-    state.socket.off('signal');
-    state.socket.off('relay');
-    state.socket.on('signal', async ({ from, data }) => {
-      try {
-        if (data.kind === 'offer' && role === 'slave') {
-          await pc.setRemoteDescription(data.sdp);
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          state.socket.emit('signal', { to: from, data: { kind: 'answer', role, sdp: answer } });
-        } else if (data.kind === 'answer' && role === 'master') {
-          await pc.setRemoteDescription(data.sdp);
-        } else if (data.kind === 'candidate') {
-          await pc.addIceCandidate(data.candidate).catch(() => {});
+    bridge.on(({ from, data }) => applySignal(data, from));
+
+    if (mode === 'socket') {
+      state.socket.off('signal');
+      state.socket.off('relay');
+      state.socket.off('room-state');
+      state.socket.on('signal', ({ from, data }) => bridge.receive(data, from));
+      state.socket.on('room-state', (roomState) => {
+        if (roomState.count === 2 && role === 'master' && !state.offerSent && pc.signalingState === 'stable') {
+          createAndSendOffer(bridge);
         }
-      } catch (err) { console.warn('WebRTC signaling:', err); }
-    });
-
-    state.socket.on('room-state', (roomState) => {
-      if (roomState.count === 2 && role === 'master' && !state.offerSent && pc.signalingState === 'stable') {
-        state.offerSent = true;
-        pc.createOffer().then(async (offer) => {
-          await pc.setLocalDescription(offer);
-          state.socket.emit('signal', { to: state.room, data: { kind: 'offer', role, sdp: offer } });
-        });
+        if (state.mode === 'online' && roomState?.code === state.room && roomState.count < 2 && (state.running || state.setupPhase)) {
+          setHint('O outro jogador desconectou.');
+          $('#status').textContent = 'Adversário desconectou. Volte ao menu para criar outra sala.';
+          state.running = false;
+          state.over = true;
+          $('#overTitle').textContent = 'Conexão perdida';
+          $('#overScore').textContent = `${state.score[mySide()]} × ${state.score[mySide() === 'left' ? 'right' : 'left']}`;
+          $('#over').classList.remove('hidden');
+        }
+      });
+      state.socket.on('relay', ({ type, payload }) => {
+        if (type === 'hello' && role === 'master') {
+          state.socket.emit('room-state-request', { code });
+        } else if (type === 'config' || type === 'formation' || type === 'setup-position' ||
+          type === 'setup-ready' || type === 'state' ||
+          type === 'shot' || type === 'goal' || type === 'end') {
+          onMessage(JSON.stringify(payload));
+        }
+      });
+      if (role === 'slave') {
+        state.socket.emit('relay', { code, type: 'hello', payload: { role } });
       }
-      if (state.mode === 'online' && roomState?.code === state.room && roomState.count < 2 && (state.running || state.setupPhase)) {
-        setHint('O outro jogador desconectou.');
-        $('#status').textContent = 'Adversário desconectou. Volte ao menu para criar outra sala.';
-        state.running = false;
-        state.over = true;
-        $('#overTitle').textContent = 'Conexão perdida';
-        $('#overScore').textContent = `${state.score[mySide()]} × ${state.score[mySide() === 'left' ? 'right' : 'left']}`;
-        $('#over').classList.remove('hidden');
-      }
-    });
-
-    state.socket.on('relay', ({ type, payload }) => {
-      if (type === 'hello' && role === 'master') {
-        // força emitir room-state para todos: isso dispara a offer
-        state.socket.emit('room-state-request', { code });
-      } else if (type === 'config' || type === 'formation' || type === 'setup-position' ||
-        type === 'setup-ready' || type === 'state' ||
-        type === 'shot' || type === 'goal' || type === 'end') {
-        onMessage(JSON.stringify(payload));
-      }
-    });
-
-    if (role === 'slave') {
-      state.socket.emit('relay', { code, type: 'hello', payload: { role } });
+    } else if (mode === 'nearby') {
+      const plugin = nearbyPlugin();
+      if (plugin) wireNearbyEvents(plugin);
     }
   }
 
@@ -1643,6 +1988,15 @@
     $('#soundHudBtn').addEventListener('click', toggleSound);
     $('#soundMenuBtn').addEventListener('click', toggleSound);
     $('#shareHudBtn').addEventListener('click', copyRoomLink);
+
+    $$('input[name="connectionMode"]').forEach((radio) => {
+      radio.addEventListener('change', updateConnectionModeUI);
+    });
+    $('#acceptInviteBtn')?.addEventListener('click', acceptManualInvite);
+    $('#applyAnswerBtn')?.addEventListener('click', applyManualAnswer);
+    $('#copyInviteBtn')?.addEventListener('click', copyRoomLink);
+    $('#copyAnswerBtn')?.addEventListener('click', copyRoomLink);
+
     $('#btnCreate').addEventListener('click', async () => {
       $('#status').textContent = 'Criando sala…';
       try {
@@ -1655,11 +2009,17 @@
       }
     });
     $('#btnJoin').addEventListener('click', async () => {
+      const mode = selectedConnectionMode();
       const code = $('#codeInput').value.trim().toUpperCase();
-      if (code.length !== 5) { $('#status').textContent = 'Informe um código de 5 caracteres.'; return; }
-      $('#status').textContent = 'Entrando…';
+      if (mode === 'server' && code.length !== 5) {
+        $('#status').textContent = 'Informe um código de 5 caracteres.';
+        return;
+      }
+      $('#status').textContent = mode === 'manual'
+        ? 'Preparando entrada. Cole o convite recebido.'
+        : 'Entrando…';
       const ok = await joinByCode(code);
-      if (ok) startMatch('online', 'slave', code);
+      if (ok) startMatch('online', 'slave', code || state.room);
     });
     $('#copyBtn').addEventListener('click', copyRoomLink);
     $('#menuBtn').addEventListener('click', goMenu);
@@ -1676,11 +2036,18 @@
       $('#codeInput').value = room.toUpperCase();
       $('#status').textContent = `Link da sala ${room.toUpperCase()}. Clique em Entrar.`;
     }
+    if (isCapacitor()) {
+      document.body.classList.add('capacitor');
+      const serverInput = $('#serverInput');
+      if (serverInput) serverInput.value = getSavedServerUrl();
+    }
+    updateConnectionModeUI();
     updateSoundButtons();
     registerPWA();
   }
 
   function registerPWA() {
+    if (isCapacitor()) return; // assets are bundled in the APK
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch((error) => {
         console.error('Falha ao registrar o service worker:', error);
@@ -1713,6 +2080,7 @@
   }
 
   function cleanupOnlineSession() {
+    const wasNearby = state.transport === 'nearby';
     try { state.channel?.close?.(); } catch {}
     try { state.pc?.close?.(); } catch {}
     state.channel = null;
@@ -1720,6 +2088,9 @@
     state.offerSent = false;
     state.webrtcReady = false;
     state.connected = false;
+    state.pendingOut = [];
+    state.manualReady = false;
+    activeSignal = null;
     state.remoteFormation = DEFAULT_FORMATION;
     slaveTarget.active = false;
     slaveTarget.x = W / 2; slaveTarget.y = H / 2; slaveTarget.vx = 0; slaveTarget.vy = 0; slaveTarget.a = 0;
@@ -1728,6 +2099,8 @@
       state.socket.off('relay');
       state.socket.off('room-state');
     }
+    state.transport = 'socket';
+    if (wasNearby) nearbyStop();
   }
 
   function goMenu() {
@@ -1754,6 +2127,8 @@
     $('#goalFlash').classList.add('hidden');
     $('#coinToss').classList.add('hidden');
     $('#setupPanel').classList.add('hidden');
+    $('#linkBox').classList.add('hidden');
+    showManualRole(null);
     state.tossing = false;
     $('#status').textContent = 'Pronto.';
   }

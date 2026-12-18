@@ -64,6 +64,7 @@
           <span class="ball">◉</span>
           <h1>DEDOBOL</h1>
           <p>futebol de mesa · perspectiva 3D · dois gols</p>
+          <p class="credit">Desenvolvido por Pedro Kopp</p>
         </div>
 
         <div class="tabs">
@@ -79,6 +80,16 @@
         </div>
 
         <div class="tab-content hidden" id="tab-online">
+          <div class="mode-row" aria-label="Tipo de conexão">
+            <label><input type="radio" name="connectionMode" value="server" checked /> Servidor</label>
+            <label class="nearby-only hidden"><input type="radio" name="connectionMode" value="nearby" /> Perto (BT/Wi‑Fi)</label>
+            <label><input type="radio" name="connectionMode" value="manual" /> Manual (net)</label>
+          </div>
+          <div id="serverRow" class="server-row">
+            <label for="serverInput">Servidor multiplayer</label>
+            <input id="serverInput" placeholder="http://100.x.x.x:3000" autocomplete="off" inputmode="url" />
+            <small>Endereço do servidor Dedobol. Salvo neste aparelho.</small>
+          </div>
           <button class="big" id="btnCreate">Criar sala (master)</button>
           <div class="or">ou entre com o link</div>
           <div class="join-row">
@@ -86,11 +97,28 @@
             <button class="big slim" id="btnJoin">Entrar</button>
           </div>
           <div class="link-box hidden" id="linkBox">
-            <span>Link para compartilhar (IP, porta e código):</span>
+            <span id="linkLabel">Link para compartilhar (IP, porta e código):</span>
             <input id="linkInput" readonly />
             <button id="copyBtn" class="ghost" type="button">Copiar link</button>
           </div>
-          <p class="micro">Conecte os dois dispositivos no mesmo Wi-Fi. Cada jogador ataca um gol e defende o outro.</p>
+          <div id="manualBox" class="manual-box hidden">
+            <div id="manualMasterBox" class="manual-side hidden">
+              <strong>Master · convite</strong>
+              <textarea id="inviteOut" rows="3" readonly placeholder="Convite gerado automaticamente…"></textarea>
+              <button id="copyInviteBtn" class="ghost" type="button">Copiar convite</button>
+              <small>Envie esse texto ao adversário. Depois cole a resposta dele abaixo.</small>
+              <textarea id="answerIn" rows="3" placeholder="Cole a resposta recebida…"></textarea>
+              <button id="applyAnswerBtn" class="big slim" type="button">Conectar</button>
+            </div>
+            <div id="manualSlaveBox" class="manual-side hidden">
+              <strong>Slave · entrada</strong>
+              <textarea id="inviteIn" rows="3" placeholder="Cole o convite recebido…"></textarea>
+              <button id="acceptInviteBtn" class="big slim" type="button">Aceitar convite</button>
+              <textarea id="answerOut" rows="3" readonly placeholder="Resposta para enviar ao master…"></textarea>
+              <button id="copyAnswerBtn" class="ghost" type="button">Copiar resposta</button>
+            </div>
+          </div>
+          <p class="micro">Servidor: use um IP/domínio. Perto: Bluetooth/Wi‑Fi direto no APK. Manual: troque dois textos pelo WhatsApp e jogue pela internet sem servidor.</p>
         </div>
 
         <div class="tab-content hidden" id="tab-rules">
@@ -155,7 +183,7 @@
 
   <script src="/vendor/p5.min.js"></script>
   <script src="/vendor/matter.min.js"></script>
-  <script src="/socket.io/socket.io.js"></script>
+  <script src="/vendor/socket.io.js"></script>
   <script src="/game.js"></script>
 </body>
 </html>

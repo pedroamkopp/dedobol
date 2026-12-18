@@ -1,0 +1,6 @@
+{
+  "appId": "com.pedroamkopp.dedobol",
+  "appName": "Dedobol",
+  "webDir": "public",
+  "androidScheme": "http"
+}

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dedobol-shell-v17';
+const CACHE_NAME = 'dedobol-shell-v19';
 const APP_SHELL = [
   '/',
   '/style.css',
@@ -10,7 +10,7 @@ const APP_SHELL = [
   '/icons/icon.svg',
   '/vendor/p5.min.js',
   '/vendor/matter.min.js',
-  '/socket.io/socket.io.js'
+  '/vendor/socket.io.js'
 ];
 
 self.addEventListener('install', (event) => {

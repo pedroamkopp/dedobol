@@ -195,6 +195,7 @@ canvas {
 .logo .ball { font-size: 38px; color: var(--gold); text-shadow: 0 0 22px #f4c95088; }
 .logo h1 { margin: 2px 0; font-size: 34px; letter-spacing: .22em; }
 .logo p { margin: 0; font-size: 12px; opacity: .6; letter-spacing: .12em; text-transform: uppercase; }
+.logo p.credit { margin-top: 6px; font-size: 10px; opacity: .45; letter-spacing: .16em; }
 
 .tabs { display: flex; gap: 6px; margin-bottom: 14px; background: #0004; padding: 4px; border-radius: 14px; }
 .tab {
@@ -224,6 +225,27 @@ input, select {
 }
 input:focus, select:focus { border-color: var(--accent); }
 #codeInput { flex: 1; text-transform: uppercase; letter-spacing: .3em; font-weight: 900; text-align: center; }
+.server-row { display: none; gap: 5px; margin-bottom: 10px; }
+.capacitor .server-row { display: grid; }
+.server-row input { width: 100%; font-size: 12px; letter-spacing: .02em; }
+.server-row small { font-size: 10px; opacity: .6; line-height: 1.35; }
+.mode-row { display: flex; gap: 6px; }
+.mode-row label {
+  flex: 1; display: flex; align-items: center; justify-content: center; gap: 5px;
+  padding: 8px 4px; border-radius: 10px; background: #ffffff0c;
+  font-size: 10px; letter-spacing: .04em; text-transform: none; cursor: pointer;
+}
+.mode-row input { accent-color: var(--accent); }
+.manual-box { display: grid; gap: 10px; }
+.manual-side { display: grid; gap: 6px; padding: 10px; border-radius: 12px; background: #ffffff0a; }
+.manual-side strong { font-size: 11px; letter-spacing: .12em; color: var(--gold); }
+.manual-side small { font-size: 10px; opacity: .6; line-height: 1.35; }
+textarea {
+  width: 100%; resize: vertical; background: #04150f; border: 1px solid #ffffff22;
+  color: var(--cream); border-radius: 12px; padding: 10px; font: inherit; font-size: 11px;
+  line-height: 1.35; outline: none; user-select: text;
+}
+textarea:focus { border-color: var(--accent); }
 .link-box { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; font-size: 11px; }
 .link-box span { grid-column: 1 / -1; opacity: .7; letter-spacing: .1em; }
 #copyBtn { white-space: nowrap; }

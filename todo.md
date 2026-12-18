@@ -21,10 +21,21 @@
 - [x] Mobile: aviso de "melhor no modo paisagem" em portrait e ajuste de escala/margens para caber melhor na tela.
 - [x] Mobile: tentativa best-effort de travar orientação em landscape ao iniciar partida (depende do navegador/PWA).
 
+- [x] Menu principal com crédito "Desenvolvido por Pedro Kopp".
+- [x] Projeto Android/Capacitor gerado e APK de debug compilado (`dedobol-debug.apk`).
+- [x] APK com campo de servidor multiplayer configurável e travamento em landscape.
+- [x] Cliente Socket.IO.vendorizado para funcionar dentro do APK (sem depender de `/socket.io/socket.io.js` do servidor).
+- [x] Multiplayer sem servidor: convite manual por WhatsApp/QR via WebRTC DataChannel (funciona pela internet, sujeito a NAT/TURN).
+- [x] Multiplayer sem servidor no APK: plugin nativo Google Nearby Connections para jogar por Bluetooth/Wi‑Fi direto.
+- [x] Fila de mensagens de setup enquanto o canal não abre, cobrindo manual/Nearby e servidor sem duplicar `config`.
+- [x] APK release 1.2 (versionCode 3) assinado com a mesma keystore e instalado via `adb`.
+
 ## Backlog (prioridade)
 
 ### P0 — bloquear bugs / multiplayer (fazer primeiro)
 
+- [ ] Testar o modo manual em dois celulares (offer/answer/ICE copiados pelo WhatsApp) em Wi‑Fi e 4G/5G; medir quando cai sem TURN.
+- [ ] Testar o modo Nearby em dois APKs reais (Bluetooth e Wi‑Fi Direct), inclusive troca de rede e permissões negadas.
 - [ ] **Tailscale (bug reportado):** reproduzir e diagnosticar falha de conexão (casos: host em `localhost` gerando link, host em IP Tailscale, celular entrando por URL Tailscale, HTTP vs HTTPS/mixed content, porta 3000 inacessível no tailnet/firewall).
 - [ ] Mostrar status de conexão detalhado no multiplayer: "criando sala", "aguardando adversário", "conectando P2P", "conectado P2P", "usando fallback pelo servidor", "desconectado".
 - [ ] Tratar falha de sinalização/WebRTC com timeout e retry (oferta/resposta/ICE), e cair claramente para fallback por Socket.IO quando P2P não abrir.
@@ -61,5 +72,7 @@
 
 ## Distribuição / Git
 
-- [ ] Configurar remoto Git e publicar o repositório (atualmente não há `origin` configurado).
-- [ ] Convidar `lfkopp@gmail.com` como colaborador no GitHub depois que o remoto existir (requer repo no GitHub + permissão de admin; `gh` não está instalado neste ambiente).
+- [x] `origin` configurado: `https://github.com/pedroamkopp/dedobol.git`; branch `main` com tracking.
+- [x] Repositório tornado público.
+- [x] Convite para `lfkopp` enviado (aguardando aceitação no GitHub).
+- [ ] Fazer commit/push das mudanças do modo híbrido e do APK 1.2.
