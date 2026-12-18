@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#07120f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Dedobol — Flick & Score</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div id="app">
+    <audio id="goalAudio" src="/audio/goal-cheer.mp3" preload="auto"></audio>
+    <!-- HUD -->
+    <header id="hud" class="hidden">
+      <div class="hud-side">
+        <span class="tag" id="modeTag">LOCAL</span>
+        <span class="code" id="codeTag"></span>
+      </div>
+      <div class="score">
+        <div class="score-player" id="scoreLeft">
+          <span class="name" id="scoreNameLeft">AMARELO</span><span class="score-value" id="scoreValueLeft">0</span><span class="dots" id="dotsLeft"></span>
+        </div>
+        <div class="timer" id="timer">01:00</div>
+        <div class="score-player right" id="scoreRight">
+          <span class="name" id="scoreNameRight">VERMELHO</span><span class="score-value" id="scoreValueRight">0</span><span class="dots" id="dotsRight"></span>
+        </div>
+      </div>
+      <div class="hud-side right">
+        <span class="turn" id="turnTag">SEU LANCE</span>
+        <button id="shareHudBtn" class="ghost hidden" type="button" aria-label="Copiar link multiplayer" title="Copiar link multiplayer">🔗</button>
+        <button id="soundHudBtn" class="ghost sound-button" type="button" aria-label="Desativar som" aria-pressed="true">🔊</button>
+        <button id="menuBtn" class="ghost">☰</button>
+      </div>
+    </header>
+
+    <div id="hint" class="hint hidden"></div>
+    <div id="turnNotice" class="turn-notice hidden" aria-live="polite"><span>SUA VEZ</span></div>
+    <div id="goalFlash" class="goal-flash hidden" aria-live="polite">
+      <span>GOOOL!</span>
+      <small id="goalFlashMessage"></small>
+    </div>
+    <div id="coinToss" class="coin-toss hidden" aria-live="polite">
+      <div class="coin-toss-coin" aria-hidden="true">
+        <span class="coin-toss-face">CARA</span>
+        <span class="coin-toss-face coin-toss-back">COROA</span>
+      </div>
+      <strong id="coinTossResult"></strong>
+    </div>
+    <section id="setupPanel" class="setup-panel hidden" aria-labelledby="setupTitle">
+      <div class="setup-copy">
+        <strong id="setupTitle">Preparando campo</strong>
+        <small id="setupStatus" aria-live="polite">Posições dos pinos sorteadas automaticamente.</small>
+      </div>
+    </section>
+
+    <!-- Menu principal -->
+    <section id="menu" class="overlay">
+      <div class="panel">
+        <div class="logo">
+          <span class="ball">◉</span>
+          <h1>DEDOBOL</h1>
+          <p>futebol de mesa · perspectiva 3D · dois gols</p>
+        </div>
+
+        <div class="tabs">
+          <button class="tab active" data-tab="solo">SOLO</button>
+          <button class="tab" data-tab="online">MULTIPLAYER</button>
+          <button class="tab" data-tab="rules">REGRAS</button>
+        </div>
+
+        <div class="tab-content" id="tab-solo">
+          <button class="big" id="btnSolo">Jogar sozinho <small>contra o bot</small></button>
+          <button class="big ghost" id="btnPractice">Praticar <small>sem adversário</small></button>
+          <p class="micro">Clique na bola e arraste para trás para chutar. Clique no campo para mudar a posição da câmera.</p>
+        </div>
+
+        <div class="tab-content hidden" id="tab-online">
+          <button class="big" id="btnCreate">Criar sala (master)</button>
+          <div class="or">ou entre com o link</div>
+          <div class="join-row">
+            <input id="codeInput" maxlength="5" placeholder="CÓDIGO" autocomplete="off" />
+            <button class="big slim" id="btnJoin">Entrar</button>
+          </div>
+          <div class="link-box hidden" id="linkBox">
+            <span>Link para compartilhar (IP, porta e código):</span>
+            <input id="linkInput" readonly />
+            <button id="copyBtn" class="ghost" type="button">Copiar link</button>
+          </div>
+          <p class="micro">Conecte os dois dispositivos no mesmo Wi-Fi. Cada jogador ataca um gol e defende o outro.</p>
+        </div>
+
+        <div class="tab-content hidden" id="tab-rules">
+          <label>Objetivo
+            <select id="goalMode">
+              <option value="goals">3 gols primeiro</option>
+              <option value="time">Pontos em 60s</option>
+            </select>
+          </label>
+          <label>Petelecos por turno
+            <select id="flicksPerTurn">
+              <option value="1">1 (alternado)</option>
+              <option value="3">3 seguidos</option>
+            </select>
+          </label>
+          <label>Formação do meu time
+            <select id="formation">
+              <option value="2-3-4" selected>2-3-4 · defesa, meio, ataque</option>
+              <option value="2-4-3">2-4-3 · meio reforçado</option>
+              <option value="3-3-3">3-3-3 · equilibrada</option>
+              <option value="3-4-2">3-4-2 · meio reforçado</option>
+              <option value="4-3-2">4-3-2 · defesa reforçada</option>
+              <option value="4-4-2">4-4-2 · compacta</option>
+              <option value="3-2-4">3-2-4 · ataque reforçado</option>
+            </select>
+          </label>
+          <label>Duração (modo tempo)
+            <select id="duration">
+              <option value="60">60 segundos</option>
+              <option value="90">90 segundos</option>
+              <option value="120">120 segundos</option>
+            </select>
+          </label>
+          <label>Dificuldade do bot
+            <select id="botLevel">
+              <option value="easy">Fácil</option>
+              <option value="normal" selected>Normal</option>
+              <option value="hard">Difícil</option>
+            </select>
+          </label>
+        </div>
+
+        <footer class="panel-footer">
+          <span id="status">Pronto.</span>
+          <button id="soundMenuBtn" class="ghost sound-button" type="button" aria-label="Testar som" aria-pressed="true">🔊 Som ligado</button>
+          <button id="installBtn" class="ghost hidden" type="button">Instalar app</button>
+          <span class="keys">mouse / toque</span>
+        </footer>
+      </div>
+    </section>
+
+    <!-- Fim de jogo -->
+    <section id="over" class="overlay hidden">
+      <div class="panel small">
+        <h2 id="overTitle">Fim de jogo</h2>
+        <div id="overScore" class="final-score"></div>
+        <button class="big" id="btnAgain">Jogar de novo</button>
+        <button class="big ghost" id="btnMenu">Menu</button>
+      </div>
+    </section>
+  </div>
+
+  <script src="/vendor/p5.min.js"></script>
+  <script src="/vendor/matter.min.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/game.js"></script>
+</body>
+</html>

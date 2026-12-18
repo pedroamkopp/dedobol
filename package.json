@@ -1,0 +1,15 @@
+{
+  "name": "dedobol",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Dedobol 2.5D: jogo de botão/peteleco com física realista, single player e multiplayer por link (master/slave no mesmo Wi-Fi).",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
+  }
+}
